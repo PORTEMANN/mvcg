@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "Si vous utilisez cet instrument, veuillez le citer ainsi."
+title: "MVC-G — machine à verdict par contrôle de gel"
+version: "0.3"
+date-released: 2026-11-04
+authors:
+  - family-names: Portemann
+    given-names: Patrice
+    orcid: "https://orcid.org/0009-0009-4016-8389"
+repository-code: "https://github.com/PORTEMANN/mvcg"
+license: MIT
+keywords:
+  - métrologie computationnelle
+  - pré-inscription
+  - verdict
+  - reproductibilité
+abstract: >-
+  Instrument de mesure métrologique : à un triplet (données figées D,
+  structure candidate S, loi de tolérance L) associe un verdict
+  V ∈ {S⁺, P, S⁻} par comparaison de norme contre une tolérance gelée
+  avant la mesure. Zéro paramètre ajusté, échecs publiés, rejou trimestriel.
+  Dépendance unique : numpy.
