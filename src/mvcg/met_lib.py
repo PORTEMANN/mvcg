@@ -116,6 +116,10 @@ class MetLib15:
 
     def __init__(self, root: Path, offline_ots: bool = False):
         self.root = Path(root)
+        # audit_all doit distinguer « racine absente » de « racine créée
+        # par ce constructeur » — sinon un audit sur chemin erroné rend
+        # un vert silencieux (zéro entrée, zéro KILL, code 0).
+        self._root_preexistait = self.root.is_dir()
         self.root.mkdir(parents=True, exist_ok=True)
         self.log_path = self.root / "mutations.log.jsonl"
         self.offline_ots = offline_ots
@@ -304,6 +308,7 @@ class MetLib15:
         theta: float,
         dimension: str,
         delta_kind: str = "rel",
+        content_hash: bool = False,
     ) -> dict:
         from dataclasses import asdict as _asdict
 
@@ -314,7 +319,8 @@ class MetLib15:
             raise RuntimeError(f"{frontier_id}: pas de U gelé — la métrique ne coopère avec rien")
         units_rec = json.loads(self._units_path(frontier_id).read_text(encoding="utf-8"))
         U = parse_units(units_rec["units"])
-        rec = build_metric(frontier_id, mu_loc, mu_ref, theta, U, dimension, delta_kind)
+        rec = build_metric(frontier_id, mu_loc, mu_ref, theta, U, dimension, delta_kind,
+                           content_hash=content_hash)
         audit = audit_metric(rec)
         if audit["kill"]:
             raise RuntimeError(f"{frontier_id}: métrique refusée — {audit['reasons']}")
@@ -472,7 +478,16 @@ class MetLib15:
         )
 
     def audit_all(self) -> list[Audit]:
+        if not self._root_preexistait:
+            raise FileNotFoundError(
+                f"racine de registre absente : {self.root} — rien à auditer"
+            )
         ids = sorted({p.name.split(".")[0] for p in self.root.glob("*.json") if not p.name.endswith(".jsonl")})
+        ids = [i for i in ids if not i.endswith("mutations")]
+        if not ids:
+            raise FileNotFoundError(
+                f"racine sans entrée à auditer : {self.root}"
+            )
         out: list[Audit] = []
         for fid in ids:
             if fid.endswith("mutations"):
@@ -536,6 +551,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     met.add_argument("--theta", type=float, required=True)
     met.add_argument("--dimension", required=True)
     met.add_argument("--kind", default="rel", choices=("rel", "abs"))
+    met.add_argument("--content-hash", action="store_true",
+                     help="empreinte déterministe : measured_at exclu du corps haché (I-V4)")
 
     ash = sub.add_parser("ash", help="C5 instrument — pas un tuyau")
     ash.add_argument("--fs", type=float, default=256.0)
@@ -607,7 +624,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         _print(audit)
         return 2 if audit.kill else 0
     if args.cmd == "audit":
-        audits = [lib.audit_g1(args.id), lib.audit_g2(args.id)] if args.id else lib.audit_all()
+        try:
+            audits = [lib.audit_g1(args.id), lib.audit_g2(args.id)] if args.id else lib.audit_all()
+        except FileNotFoundError as exc:
+            print(f"erreur : {exc}", file=sys.stderr)
+            return 2
         killed = False
         for au in audits:
             _print(au)
@@ -638,6 +659,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                     args.theta,
                     args.dimension,
                     args.kind,
+                    content_hash=args.content_hash,
                 ),
                 indent=2,
             )

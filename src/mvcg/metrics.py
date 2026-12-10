@@ -47,6 +47,7 @@ class ContactMetric:
     verdict: str  # S+ | P | S-
     measured_at: str
     metric_sha256: str
+    hash_mode: Optional[str] = None  # None/"full" : historique ; "content" : déterministe
 
 
 def _delta(mu_loc: float, mu_ref: float, kind: str) -> float:
@@ -60,7 +61,16 @@ def _delta(mu_loc: float, mu_ref: float, kind: str) -> float:
 
 
 def _adc(delta: float, thr: float) -> str:
-    """Convertisseur 3 niveaux : on tranche, on n'explique pas."""
+    """Convertisseur 3 niveaux : on tranche, on n'explique pas.
+
+    Garde-fous d'entrée : θ ≤ 0 (ou non fini) et δ < 0 sont des erreurs
+    d'appel, pas des verdicts — un θ nul produisait un S- « par accident
+    algébrique » indiscernable d'un vrai S- mesuré.
+    """
+    if not math.isfinite(thr) or thr <= 0.0:
+        raise ValueError(f"θ (seuil) doit être fini et > 0 — reçu {thr!r}")
+    if math.isfinite(delta) and delta < 0.0:
+        raise ValueError(f"δ (écart) doit être ≥ 0 — reçu {delta!r}")
     if not math.isfinite(delta):
         return "S-"
     if delta <= thr:
@@ -101,6 +111,7 @@ def build_metric(
     U: UnitSystem,
     dimension: str,
     delta_kind: str = "rel",
+    content_hash: bool = False,
 ) -> ContactMetric:
     if dimension.strip() == "":
         raise ValueError("dimension obligatoire (ex. 1, MeV, cm^-1, e*g)")
@@ -123,7 +134,15 @@ def build_metric(
         "verdict": _verdict(dlt, float(theta)),
         "measured_at": _now(),
     }
-    rec = ContactMetric(metric_sha256=_sha(body), **body)
+    if content_hash:
+        # Mode déterministe (I-V4 sur l'artefact) : l'horodatage reste
+        # publié dans l'enregistrement mais est exclu du corps haché —
+        # deux mesures identiques donnent la même empreinte.
+        corps = {k: v for k, v in body.items() if k != "measured_at"}
+        corps["hash_mode"] = "content"
+        rec = ContactMetric(metric_sha256=_sha(corps), hash_mode="content", **body)
+    else:
+        rec = ContactMetric(metric_sha256=_sha(body), **body)
     return rec
 
 
@@ -143,7 +162,14 @@ def audit_metric(rec: ContactMetric | dict[str, Any]) -> dict[str, Any]:
         if U.mu0 is None:
             kills.append("SI + Dirac : mu0 manquant")
     stored = doc.get("metric_sha256")
-    body = {k: v for k, v in doc.items() if k != "metric_sha256"}
+    mode = doc.get("hash_mode") or "full"
+    if mode not in ("full", "content"):
+        kills.append(f"hash_mode inconnu : {mode!r}")
+        mode = "full"
+    body = {k: v for k, v in doc.items() if k not in ("metric_sha256", "hash_mode")}
+    if mode == "content":
+        body.pop("measured_at", None)
+        body["hash_mode"] = "content"
     if stored and stored != _sha(body):
         kills.append("metric_sha256 ≠ payload")
     if U is not None:
